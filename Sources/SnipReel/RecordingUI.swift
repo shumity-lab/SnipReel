@@ -26,18 +26,24 @@ final class RecordingFrameWindow: NSWindow {
     var isPaused = false {
         didSet { frameView.isPaused = isPaused; frameView.needsDisplay = true }
     }
+
+    /// 録画開始前(枠を破線にする)
+    var isWaiting = false {
+        didSet { frameView.isWaiting = isWaiting; frameView.needsDisplay = true }
+    }
 }
 
 private final class RecordingFrameView: NSView {
     var countdown: Int?
     var isPaused = false
+    var isWaiting = false
 
     override func draw(_ dirtyRect: NSRect) {
         let m = RecordingFrameWindow.margin
         let region = bounds.insetBy(dx: m, dy: m)
         let border = NSBezierPath(rect: region.insetBy(dx: -1.5, dy: -1.5))
         border.lineWidth = 2
-        if countdown != nil || isPaused {
+        if isWaiting || isPaused {
             border.setLineDash([6, 4], count: 2, phase: 0)
         }
         (isPaused ? NSColor.systemOrange : NSColor.systemRed).setStroke()
@@ -65,6 +71,8 @@ final class RecordingControlPanel: NSPanel {
     var onToggleSystemAudio: (() -> Void)?
     var onToggleMicrophone: (() -> Void)?
     var onTogglePause: (() -> Void)?
+    var onStart: (() -> Void)?
+    var onStartWithCountdown: (() -> Void)?
     var onStop: (() -> Void)?
 
     private let dot = NSImageView()
@@ -72,6 +80,8 @@ final class RecordingControlPanel: NSPanel {
     private var systemButton: NSButton!
     private var micButton: NSButton!
     private var pauseButton: NSButton!
+    private var startButton: NSButton!
+    private var countdownButton: NSButton!
     private var stopButton: NSButton!
 
     init() {
@@ -103,6 +113,20 @@ final class RecordingControlPanel: NSPanel {
         return b
     }
 
+    /// アイコンと文字のボタン(待機中の「すぐ開始」「3 秒後」)
+    private func textButton(_ title: String, symbol: String, tint: NSColor, tip: String, action: Selector) -> NSButton {
+        let b = NSButton(title: title, image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage(),
+                         target: self, action: action)
+        b.imagePosition = .imageLeading
+        b.bezelStyle = .rounded
+        b.controlSize = .small
+        b.font = .systemFont(ofSize: 12, weight: .semibold)
+        b.contentTintColor = tint
+        b.toolTip = tip
+        b.isHidden = true
+        return b
+    }
+
     private func buildUI() {
         let bg = NSVisualEffectView()
         bg.material = .hudWindow
@@ -123,6 +147,11 @@ final class RecordingControlPanel: NSPanel {
         systemButton = button(#selector(systemTapped))
         micButton = button(#selector(micTapped))
         pauseButton = button(#selector(pauseTapped))
+        startButton = textButton(L("Start now"), symbol: "record.circle.fill", tint: .systemRed,
+                                 tip: L("Start recording now"), action: #selector(startTapped))
+        countdownButton = textButton(L("In 3 sec"), symbol: "timer", tint: .white,
+                                     tip: L("Start recording after a 3-second countdown"),
+                                     action: #selector(countdownTapped))
         stopButton = button(#selector(stopTapped))
         stopButton.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: L("Stop"))
         stopButton.contentTintColor = .systemRed
@@ -132,7 +161,7 @@ final class RecordingControlPanel: NSPanel {
         sep.boxType = .separator
         sep.heightAnchor.constraint(equalToConstant: 18).isActive = true
 
-        let stack = NSStackView(views: [dot, timeLabel, sep, systemButton, micButton, pauseButton, stopButton])
+        let stack = NSStackView(views: [dot, timeLabel, sep, systemButton, micButton, pauseButton, startButton, countdownButton, stopButton])
         stack.orientation = .horizontal
         stack.spacing = 6
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 10)
@@ -150,9 +179,10 @@ final class RecordingControlPanel: NSPanel {
 
     /// - Parameters:
     ///   - status: 経過時間や「まもなく開始」などの表示
-    ///   - phase: 操作できるボタンの切り替えに使う
+    ///   - isPreparing: 録画開始前(カウントダウン中・録画ボタン待ち)。停止ボタンはキャンセルになる
+    ///   - showsStart: 開始ボタン(すぐ開始・3 秒後)を出すか(範囲を選んで待機している時だけ)
     func update(status: String, systemAudio: Bool, microphone: Bool,
-                isPaused: Bool, isBusy: Bool, isCountdown: Bool) {
+                isPaused: Bool, isBusy: Bool, isPreparing: Bool, showsStart: Bool) {
         timeLabel.stringValue = status
         dot.contentTintColor = isPaused ? .systemOrange : .systemRed
 
@@ -168,10 +198,22 @@ final class RecordingControlPanel: NSPanel {
 
         pauseButton.image = NSImage(systemSymbolName: isPaused ? "play.fill" : "pause.fill", accessibilityDescription: nil)
         pauseButton.toolTip = isPaused ? L("Resume") : L("Pause")
-        pauseButton.isHidden = isCountdown
-        stopButton.toolTip = isCountdown ? L("Cancel") : L("Stop recording")
+        pauseButton.isHidden = isPreparing
+        startButton.isHidden = !showsStart
+        countdownButton.isHidden = !showsStart
+        stopButton.image = NSImage(systemSymbolName: isPreparing ? "xmark" : "stop.fill",
+                                   accessibilityDescription: isPreparing ? L("Cancel") : L("Stop"))
+        stopButton.contentTintColor = isPreparing ? .white : .systemRed
+        stopButton.toolTip = isPreparing ? L("Cancel") : L("Stop recording")
 
-        for b in [systemButton, micButton, pauseButton, stopButton] { b?.isEnabled = !isBusy }
+        for b in [systemButton, micButton, pauseButton, startButton, countdownButton, stopButton] { b?.isEnabled = !isBusy }
+        // ボタンの表示・非表示で幅が変わるので合わせる
+        let width = ceil(contentView?.fittingSize.width ?? frame.width)
+        if width != frame.width {
+            var x = frame.midX - width / 2
+            if let v = screen?.visibleFrame { x = min(max(x, v.minX + 8), v.maxX - width - 8) }
+            setFrame(NSRect(x: x, y: frame.minY, width: width, height: frame.height), display: true)
+        }
     }
 
     /// 録画範囲の下(入らなければ上、それも無理なら範囲の内側下部)に置く
@@ -195,14 +237,17 @@ final class RecordingControlPanel: NSPanel {
     @objc private func systemTapped() { onToggleSystemAudio?() }
     @objc private func micTapped() { onToggleMicrophone?() }
     @objc private func pauseTapped() { onTogglePause?() }
+    @objc private func startTapped() { onStart?() }
+    @objc private func countdownTapped() { onStartWithCountdown?() }
     @objc private func stopTapped() { onStop?() }
 }
 
-/// カウントダウン → 録画 → 終了 までの流れを管理する
+/// カウントダウン(または録画ボタン待ち) → 録画 → 終了 までの流れを管理する
 @MainActor
 final class RecordingController {
+    /// waiting: 範囲を選んだあと、「すぐ開始」か「3 秒後」が押されるのを待っている
     /// done: 終了済み(キャンセル・完了・失敗)。以降の操作はすべて無視する
-    enum Phase { case countdown, starting, recording, finishing, done }
+    enum Phase { case countdown, waiting, starting, recording, finishing, done }
 
     /// 結果: 動画ファイル(キャンセル時は nil)・エラー
     var onFinished: ((RecordingController, URL?, Error?) -> Void)?
@@ -215,7 +260,7 @@ final class RecordingController {
     private let panel = RecordingControlPanel()
     private let settings = RecordingSettings.shared
     private var recorder: ScreenRecorder?
-    private(set) var phase: Phase = .countdown
+    private(set) var phase: Phase = .waiting
     private var countdown = 3
     private var timer: Timer?
     private var busy = false
@@ -227,6 +272,8 @@ final class RecordingController {
         region = NSRect(x: screen.frame.minX + localRect.minX, y: screen.frame.minY + localRect.minY,
                         width: localRect.width, height: localRect.height)
         frameWindow = RecordingFrameWindow(region: region)
+        panel.onStart = { [weak self] in self?.startNow() }
+        panel.onStartWithCountdown = { [weak self] in self?.startCountdown() }
         panel.onStop = { [weak self] in self?.stop() }
         panel.onTogglePause = { [weak self] in self?.togglePause() }
         panel.onToggleSystemAudio = { [weak self] in self?.toggleAudio(system: true) }
@@ -234,14 +281,37 @@ final class RecordingController {
     }
 
     func begin() {
-        frameWindow.countdown = countdown
+        frameWindow.isWaiting = true
         frameWindow.orderFrontRegardless()
         refreshPanel()
         panel.place(near: region, on: screen)
         panel.orderFrontRegardless()
+    }
+
+    /// 「3 秒後」: カウントダウンのあと録画を始める
+    func startCountdown() {
+        guard phase == .waiting else { return }
+        phase = .countdown
+        countdown = 3
+        frameWindow.countdown = countdown
+        refreshPanel()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.countdownTick() }
         }
+    }
+
+    /// 「すぐ開始」(またはショートカット)で、待たずに録画を始める。カウントダウン中に呼ばれても始める
+    func startNow() {
+        guard phase == .countdown || phase == .waiting else { return }
+        timer?.invalidate()
+        timer = nil
+        frameWindow.countdown = nil
+        Task { await startRecording() }
+    }
+
+    /// 録画のショートカットが押された: 待機中ならすぐ開始、それ以外は停止(カウントダウン中ならキャンセル)
+    func hotKeyPressed() {
+        if phase == .waiting { startNow() } else { stop() }
     }
 
     private func countdownTick() {
@@ -250,17 +320,15 @@ final class RecordingController {
             frameWindow.countdown = countdown
             refreshPanel()
         } else {
-            timer?.invalidate()
-            timer = nil
-            frameWindow.countdown = nil
-            Task { await startRecording() }
+            startNow()
         }
     }
 
     private func startRecording() async {
         // カウントダウン終了から開始までの間にキャンセルされていたら始めない
-        guard phase == .countdown else { return }
+        guard phase == .countdown || phase == .waiting else { return }
         phase = .starting
+        frameWindow.isWaiting = false
         busy = true
         refreshPanel()
         if settings.microphone, !(await MicrophonePermission.request()) {
@@ -288,10 +356,10 @@ final class RecordingController {
         if stopRequested { stop() }
     }
 
-    /// 停止(カウントダウン中ならキャンセル)
+    /// 停止(待機中・カウントダウン中ならキャンセル)
     func stop() {
         switch phase {
-        case .countdown:
+        case .countdown, .waiting:
             phase = .done
             teardown()
             onFinished?(self, nil, nil)
@@ -367,6 +435,7 @@ final class RecordingController {
         let status: String
         switch phase {
         case .countdown: status = L("Starting in %ld…", countdown)
+        case .waiting: status = L("Ready")
         case .starting: status = L("Starting…")
         case .finishing, .done: status = L("Saving…")
         case .recording: status = (recorder?.isPaused == true ? L("Paused") + " " : "") + Self.format(recorder?.elapsed ?? 0)
@@ -375,7 +444,8 @@ final class RecordingController {
                      systemAudio: recorder?.systemAudio ?? settings.systemAudio,
                      microphone: recorder?.microphone ?? settings.microphone,
                      isPaused: recorder?.isPaused == true && phase == .recording,
-                     isBusy: busy, isCountdown: phase == .countdown)
+                     isBusy: busy, isPreparing: phase == .countdown || phase == .waiting,
+                     showsStart: phase == .waiting)
         onTick?(recorder?.elapsed ?? 0)
     }
 

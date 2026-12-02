@@ -1,18 +1,18 @@
 import AppKit
 
-/// キャプチャの上に出す帯(閉じる・寸法・ファイルサイズ・サイズ変更・形式・コピー・保存)
+/// キャプチャの上に出す帯(寸法・ファイルサイズ・サイズ変更・形式・コピー・保存)。
+/// ウインドウのタイトルバーの位置に重ね、左端には標準の閉じるボタンなどが出る
 final class InfoBarView: NSVisualEffectView {
-    static let height: CGFloat = 30
+    static var height: CGFloat { TitlebarStyle.height }
 
-    var onClose: (() -> Void)?
     var onScaleSelected: ((CGFloat) -> Void)?
     var onCustomSize: (() -> Void)?
     var onFormatSelected: ((OutputFormat) -> Void)?
     var onCopy: (() -> Void)?
     var onSave: (() -> Void)?
 
-    private let pixelLabel = NSTextField(labelWithString: "")
-    private let fileLabel = NSTextField(labelWithString: "")
+    private let pixelLabel = TitlebarStyle.infoLabel(primary: true)
+    private let fileLabel = TitlebarStyle.infoLabel(primary: false)
     private let scalePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let formatPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let stack = NSStackView()
@@ -23,36 +23,18 @@ final class InfoBarView: NSVisualEffectView {
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: InfoBarView.height))
-        material = .hudWindow
-        blendingMode = .behindWindow
-        state = .active
-        appearance = NSAppearance(named: .vibrantDark)
+        TitlebarStyle.styleBackground(self)
         buildUI()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     private func iconButton(_ symbol: String, _ tip: String, _ action: Selector) -> NSButton {
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip) ?? NSImage()
-        let b = NSButton(image: image, target: self, action: action)
-        b.isBordered = false
-        b.contentTintColor = .white
-        b.toolTip = tip
-        b.symbolConfiguration = .init(pointSize: 13, weight: .medium)
-        b.widthAnchor.constraint(equalToConstant: 22).isActive = true
-        return b
+        TitlebarButton(symbol: symbol, tip: tip, target: self, action: action)
     }
 
     private func buildUI() {
-        let close = iconButton("xmark.circle.fill", L("Close (Esc)"), #selector(closeTapped))
-
-        for label in [pixelLabel, fileLabel] {
-            label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-            label.lineBreakMode = .byClipping
-        }
-        pixelLabel.textColor = .white
-        fileLabel.textColor = .secondaryLabelColor
-        pixelLabel.widthAnchor.constraint(equalToConstant: 96).isActive = true
+        pixelLabel.widthAnchor.constraint(equalToConstant: 112).isActive = true
         fileLabel.widthAnchor.constraint(equalToConstant: 82).isActive = true
         pixelLabel.toolTip = L("Pixel size of the output image")
         fileLabel.toolTip = L("File size when saved in the current format")
@@ -78,13 +60,13 @@ final class InfoBarView: NSVisualEffectView {
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
 
-        for v in [close, pixelLabel, fileLabel, spacer, scalePopup, formatPopup, copy, save] {
+        for v in [pixelLabel, fileLabel, spacer, scalePopup, formatPopup, copy, save] {
             stack.addArrangedSubview(v)
         }
         stack.orientation = .horizontal
         stack.spacing = 6
-        stack.setCustomSpacing(10, after: close)
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 8)
+        stack.setCustomSpacing(2, after: copy)
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: TitlebarStyle.leadingInset, bottom: 0, right: 8)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -152,7 +134,6 @@ final class InfoBarView: NSVisualEffectView {
 
     // MARK: 操作
 
-    @objc private func closeTapped() { onClose?() }
     @objc private func copyTapped() { onCopy?() }
     @objc private func saveTapped() { onSave?() }
 

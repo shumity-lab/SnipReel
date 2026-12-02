@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             startSelection(mode: .capture)
         case .record:
             if let recording {
-                recording.stop() // 録画中にもう一度押すと停止
+                recording.hotKeyPressed() // 録画ボタン待ちなら開始、録画中なら停止
             } else {
                 startSelection(mode: .record)
             }

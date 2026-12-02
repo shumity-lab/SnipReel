@@ -22,6 +22,7 @@ final class CaptureWindow: NSWindow {
         captureView = CaptureView(image: image, baseSize: imageFrame.size)
         backingScale = CGFloat(image.width) / max(imageFrame.width, 1)
         super.init(contentRect: imageFrame, styleMask: [.borderless], backing: .buffered, defer: false)
+        TitlebarStyle.apply(to: self)
         level = CaptureWindow.captureLevel
         isOpaque = false
         backgroundColor = .clear
@@ -35,7 +36,6 @@ final class CaptureWindow: NSWindow {
         contentView = container
         initialFirstResponder = captureView
 
-        infoBar.onClose = { [weak self] in self?.close() }
         infoBar.onCopy = { [weak self] in self?.copyOutput() }
         infoBar.onSave = { [weak self] in self?.saveOutput() }
         infoBar.onScaleSelected = { [weak self] s in self?.setOutputScale(s) }

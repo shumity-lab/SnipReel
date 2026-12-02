@@ -293,6 +293,39 @@ enum RecordingComposer {
             return output
         }
 
+        try? FileManager.default.removeItem(at: output)
+        try await write(segments, to: output)
+        for seg in segments { try? FileManager.default.removeItem(at: seg.url) }
+        return output
+    }
+
+    /// 動画 url のうち ranges(元の動画の時刻)の部分だけを順につないだ MP4 を output に書き出す。
+    /// 動画の編集(トリミング・途中の削除)に使う。元のファイルは消さない
+    static func trim(_ url: URL, keeping ranges: [CMTimeRange], output: URL) async throws {
+        let asset = AVURLAsset(url: url)
+        guard let video = try await asset.loadTracks(withMediaType: .video).first else {
+            throw RecordingError.exportFailed
+        }
+        let videoRange = try await video.load(.timeRange)
+        let audio = try await asset.loadTracks(withMediaType: .audio)
+        let segments = ranges.compactMap { r -> Segment? in
+            let range = r.intersection(videoRange)
+            guard range.duration > .zero else { return nil }
+            return Segment(url: url, asset: asset, video: video, audio: audio, range: range)
+        }
+        guard !segments.isEmpty else { throw RecordingError.nothingRecorded }
+        try? FileManager.default.removeItem(at: output)
+        do {
+            try await write(segments, to: output)
+        } catch {
+            try? FileManager.default.removeItem(at: output)
+            throw error
+        }
+    }
+
+    /// セグメントの range 部分を順につなぎ、output に書き出す
+    private static func write(_ segments: [Segment], to output: URL) async throws {
+        guard let first = segments.first else { throw RecordingError.nothingRecorded }
         let comp = AVMutableComposition()
         guard let videoTrack = comp.addMutableTrack(withMediaType: .video,
                                                     preferredTrackID: kCMPersistentTrackID_Invalid)
@@ -317,11 +350,7 @@ enum RecordingComposer {
             }
             cursor = cursor + seg.range.duration
         }
-
-        try? FileManager.default.removeItem(at: output)
         try await write(comp, video: videoTrack, audio: audioTracks, to: output)
-        for seg in segments { try? FileManager.default.removeItem(at: seg.url) }
-        return output
     }
 
     /// 合成した動画を書き出す。複数の音声トラック(システム音声・マイク)は 1 本のステレオにミックスする
