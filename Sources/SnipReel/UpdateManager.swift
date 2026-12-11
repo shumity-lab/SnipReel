@@ -2,7 +2,8 @@ import AppKit
 import Sparkle
 
 /// Sparkle による自動アップデート。
-/// 更新情報(appcast.xml)は GitHub Releases の最新リリースに添付したものを読む(Info.plist の SUFeedURL)。
+/// 更新情報(appcast.xml)は shumity-lab.com で配布しているものを読む(Info.plist の SUFeedURL)。
+/// サイトの appcast.xml は、GitHub のリリースに添付したものをもとにサイト側で作られる。
 @MainActor
 final class UpdateManager: NSObject, SPUStandardUserDriverDelegate {
     private lazy var controller = SPUStandardUpdaterController(

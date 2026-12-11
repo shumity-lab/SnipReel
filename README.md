@@ -13,7 +13,7 @@ macOS のメニューバーに常駐する、範囲キャプチャ・画面録�
 
 ## インストール
 
-1. [Releases](https://github.com/shumity-lab/SnipReel/releases/latest) から `SnipReel-<バージョン>.dmg` をダウンロードして開く
+1. [SnipReel のページ](https://shumity-lab.com/apps/snipreel/) から `SnipReel-<バージョン>.dmg` をダウンロードして開く
 2. `SnipReel.app` を「アプリケーション」フォルダにドラッグする
 3. SnipReel を起動すると、メニューバーにアイコンが表示されます(Dock には表示されません)
 
